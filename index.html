@@ -590,6 +590,13 @@
             color: #fff;
             font-size: 14.5px;
             font-weight: 500;
+            -webkit-appearance: none;
+            appearance: none;
+        }
+        #searchInput::-webkit-search-cancel-button,
+        #searchInput::-webkit-search-decoration {
+            -webkit-appearance: none;
+            appearance: none;
         }
         #searchInput::placeholder {
             color: #888;
@@ -1853,15 +1860,15 @@
     <!-- Suchleiste & Himmelskörper-Wechsler -->
     <div id="search-container">
         <div style="display: flex; gap: 8px; align-items: center; width: 100%;">
-            <div id="search-box" style="flex: 1;">
+            <form id="search-box" role="search" action="javascript:void(0);" autocomplete="off" novalidate onsubmit="return false;" style="flex: 1;">
                 <svg class="search-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                     <circle cx="11" cy="11" r="8"></circle>
                     <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
                 </svg>
-                <input type="text" id="searchInput" placeholder="Ort oder Stadt suchen..." autocomplete="off" spellcheck="false">
-                <button id="searchClearBtn" title="Löschen">✕</button>
-                <button id="geolocateBtn" title="Meinen genauen Standort verwenden (GPS)">📍</button>
-            </div>
+                <input type="search" id="searchInput" name="map_location_search" inputmode="search" placeholder="Ort oder Stadt suchen..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-autocomplete="list" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="search">
+                <button type="button" id="searchClearBtn" title="Löschen">✕</button>
+                <button type="button" id="geolocateBtn" title="Meinen genauen Standort verwenden (GPS)">📍</button>
+            </form>
             <div id="celestial-body-toggle" title="Himmelskörper wählen (Erde / Mond)">
                 <button type="button" id="celestial-btn-earth" class="celestial-btn active" onclick="switchCelestialBody('earth')">🌍 Erde</button>
                 <button type="button" id="celestial-btn-moon" class="celestial-btn" onclick="switchCelestialBody('moon')">🌙 Mond</button>
@@ -1914,16 +1921,17 @@
     <!-- Login-Overlay: echte, backend-durchgesetzte Zugriffskontrolle (siehe PV_API_BASE weiter unten) -
          alles PV-Bezogene außer dem öffentlichen Mini-Graphen bleibt hierüber verborgen. -->
     <div id="pv-login-overlay" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:200; align-items:center; justify-content:center;">
-        <div style="background:#151821; border:1px solid rgba(255,219,0,0.35); border-radius:14px; padding:22px 24px; width:260px; box-shadow:0 10px 40px rgba(0,0,0,0.5);">
+        <form id="pvLoginForm" autocomplete="on" onsubmit="event.preventDefault(); submitPvLogin(); return false;" style="background:#151821; border:1px solid rgba(255,219,0,0.35); border-radius:14px; padding:22px 24px; width:260px; box-shadow:0 10px 40px rgba(0,0,0,0.5);">
             <div style="font-weight:700; font-size:14px; color:#ffdb00; margin-bottom:4px;">🔒 Admin-Login</div>
             <div style="font-size:11px; color:#999; margin-bottom:14px;">Erforderlich für Details zu den PV-Anlagen.</div>
-            <input id="pvLoginPasswordInput" type="password" placeholder="Passwort" style="width:100%; box-sizing:border-box; background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.2); color:#fff; border-radius:8px; padding:8px 10px; font-size:13px; margin-bottom:8px;">
+            <input type="text" name="username" value="pv-admin" autocomplete="username" readonly tabindex="-1" aria-hidden="true" style="position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; left:-9999px;">
+            <input id="pvLoginPasswordInput" name="password" type="password" autocomplete="current-password" placeholder="Passwort" style="width:100%; box-sizing:border-box; background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.2); color:#fff; border-radius:8px; padding:8px 10px; font-size:13px; margin-bottom:8px;">
             <div id="pvLoginError" style="display:none; color:#ff6666; font-size:11px; margin-bottom:8px;">Falsches Passwort.</div>
             <div style="display:flex; gap:8px;">
                 <button id="pvLoginCancelBtn" type="button" style="flex:1; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.2); color:#ccc; border-radius:8px; padding:7px; font-size:12px; cursor:pointer;">Abbrechen</button>
                 <button id="pvLoginSubmitBtn" type="button" style="flex:1; background:#ffdb00; border:none; color:#111; border-radius:8px; padding:7px; font-size:12px; font-weight:700; cursor:pointer;">Login</button>
             </div>
-        </div>
+        </form>
     </div>
 
     <!-- PV-Anlagen Dashboard Karte (Dual-Anlagen: FoxESS & zun) -->
@@ -13580,6 +13588,8 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
 
                 for (let i = 0; i < centersToRender.length; i++) {
                     const c = centersToRender[i];
+                    c._screenX = undefined;
+                    c._screenY = undefined;
                     const lonVal = (c.lon !== undefined ? c.lon : c.lng);
                     const localV = latLngToSphereVertex(c.lat, lonVal, surfaceRadius);
                     const worldV = localV.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), -Math.PI / 2);
@@ -13592,6 +13602,9 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
                     const sx = (tempCityVec.x * 0.5 + 0.5) * screenW;
                     const sy = (-tempCityVec.y * 0.5 + 0.5) * screenH;
                     if (sx < 25 || sx > screenW - 25 || sy < 25 || sy > screenH - 25) continue;
+
+                    c._screenX = sx;
+                    c._screenY = sy;
 
                     const isHigh = c.type === 'H';
                     const textColor = isHigh ? '#60a5fa' : '#f87171'; // Sanftes Blau / Sanftes Rot
@@ -14626,6 +14639,18 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
                 });
         }
 
+        const searchBoxForm = document.getElementById('search-box');
+        if (searchBoxForm) {
+            searchBoxForm.addEventListener('submit', (e) => {
+                e.preventDefault();
+                if (currentSuggestions.length > 0) {
+                    selectCity(currentSuggestions[0]);
+                } else if (searchInput.value.trim().length > 0) {
+                    searchOnline(searchInput.value.trim());
+                }
+                searchInput.blur();
+            });
+        }
         searchInput.addEventListener('input', updateSearchSuggestions);
         searchInput.addEventListener('focus', () => {
             if (searchInput.value.trim().length > 0) {
@@ -15582,33 +15607,12 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
                 return;
             }
 
-            // SONDERFALL: KLICK AUF HOCH- ODER TIEFDRUCKGEBIET (H / T)
-            // SONDERFALL: KLICK AUF HOCH- ODER TIEFDRUCKGEBIET (H / T)
-            const clickCenters = (activePressureCenters && activePressureCenters.length > 0)
-                ? activePressureCenters
-                : ((typeof pressureData !== 'undefined' && pressureData.centers) ? pressureData.centers : []);
-            if (typeof overlayState !== 'undefined' && overlayState.ht && clickCenters.length > 0) {
-                let nearestCenter = null;
-                let minCenterDistSq = Infinity;
-                const cLat = clickedPopupPoint.lat;
-                const cLng = clickedPopupPoint.lng;
-                const cosL = Math.cos(cLat * Math.PI / 180);
-                for (let i = 0; i < clickCenters.length; i++) {
-                    const c = clickCenters[i];
-                    const cLon = (c.lon !== undefined ? c.lon : c.lng);
-                    const dLat = c.lat - cLat;
-                    let dLon = Math.abs(cLon - cLng);
-                    if (dLon > 180) dLon = 360 - dLon;
-                    const dSq = dLat * dLat + (dLon * cosL) * (dLon * cosL);
-                    if (dSq < minCenterDistSq) {
-                        minCenterDistSq = dSq;
-                        nearestCenter = c;
-                    }
-                }
-                if (nearestCenter && minCenterDistSq < 25.0) {
-                    showPressureCenterDetails(nearestCenter);
-                    return;
-                }
+            // SONDERFALL: EXPLIZITER KLICK AUF HOCH- ODER TIEFDRUCKGEBIET (H / T)
+            // Nur anzeigen, wenn der Klick direkt auf das H/T-Symbol erfolgt ist – verhindert,
+            // dass vorbeiziehende Druckgebiete beim Abspielen das aktive Temperatur-/Wetter-Popup überschreiben.
+            if (clickedPopupPoint.pressureCenter && typeof overlayState !== 'undefined' && overlayState.ht) {
+                showPressureCenterDetails(clickedPopupPoint.pressureCenter);
+                return;
             }
 
             if (currentMode === 'topo' || currentMode === 'satellite') {
@@ -15973,6 +15977,32 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
                 }
 
                 closeParkAuslastungCard();
+
+                // Prüfen, ob direkt auf ein sichtbares Hoch-/Tiefdruck-Symbol (H / T) getippt wurde
+                clickedPopupPoint.pressureCenter = null;
+                if (currentCelestialBody !== 'moon' && currentMode !== 'topo' && currentMode !== 'satellite' && typeof overlayState !== 'undefined' && overlayState.ht) {
+                    const hitCenters = (activePressureCenters && activePressureCenters.length > 0)
+                        ? activePressureCenters
+                        : ((typeof pressureData !== 'undefined' && pressureData.centers) ? pressureData.centers : []);
+                    let bestCenter = null;
+                    let bestCenterDistSq = Infinity;
+                    for (let i = 0; i < hitCenters.length; i++) {
+                        const c = hitCenters[i];
+                        if (c._screenX !== undefined && c._screenY !== undefined) {
+                            const dx = clientX - c._screenX;
+                            const dy = clientY - (c._screenY + 4);
+                            const dSq = dx * dx + dy * dy;
+                            if (dSq < 625 && dSq < bestCenterDistSq) { // 25px Klickradius direkt auf dem H/T-Label
+                                bestCenterDistSq = dSq;
+                                bestCenter = c;
+                            }
+                        }
+                    }
+                    if (bestCenter) {
+                        clickedPopupPoint.pressureCenter = Object.assign({}, bestCenter);
+                    }
+                }
+
                 clickedPopupTileElevation = directTileElev;
                 popupEl.style.display = 'block';
                 popupEl.style.left = clientX + 'px';
@@ -16435,11 +16465,7 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
             const timeDisplayTitle = document.getElementById('timeDisplayTitle');
 
             if (mode === 'topo' || mode === 'satellite') {
-                if (playAnimId) {
-                    cancelAnimationFrame(playAnimId);
-                    playAnimId = null;
-                    if (playBtn) playBtn.innerText = '▶ Play';
-                }
+                stopPlay();
                 if (playBtn) playBtn.style.display = 'none';
                 if (playSpeedBtn) playSpeedBtn.style.display = 'none';
                 if (timeSlider) timeSlider.style.display = 'none';
@@ -16574,11 +16600,7 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
                 if (moonControlsBar) moonControlsBar.style.display = 'flex';
 
                 // Animation & Zeitleiste anhalten & ausblenden
-                if (playAnimId) {
-                    cancelAnimationFrame(playAnimId);
-                    playAnimId = null;
-                    if (playBtn) playBtn.innerText = '▶ Play';
-                }
+                stopPlay();
                 if (playBtn) playBtn.style.display = 'none';
                 if (playSpeedBtn) playSpeedBtn.style.display = 'none';
                 if (timeSlider) timeSlider.style.display = 'none';
@@ -16793,6 +16815,14 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
             updateActiveData();
         }
 
+        function stopPlay() {
+            if (playAnimId) {
+                cancelAnimationFrame(playAnimId);
+                playAnimId = null;
+                if (playBtn) playBtn.innerText = '▶ Play';
+            }
+        }
+
         // Zeit läuft während "Play" kontinuierlich (rAF-getrieben) statt in diskreten 1h-Sprüngen
         // alle 150ms weiter - bei fester 150ms-Schrittweite blieb das Bild zwischen zwei Ticks
         // (mehrere Renderframes bei 30/60fps) komplett unverändert stehen und sprang dann abrupt,
@@ -16802,9 +16832,7 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
         // = 12.5 liefert beim Auslesen "13") - der Regler dient während Play nur der Anzeige.
         function togglePlay() {
             if (playAnimId) {
-                cancelAnimationFrame(playAnimId);
-                playAnimId = null;
-                playBtn.innerText = '▶ Play';
+                stopPlay();
             } else {
                 playBtn.innerText = '⏸ Pause';
                 playLastTime = performance.now();
@@ -16824,7 +16852,15 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
         }
         playBtn.addEventListener('click', togglePlay);
 
+        // Sobald der Benutzer die Zeitleiste manuell greift oder bewegt, automatisches Abspielen sofort stoppen
+        ['pointerdown', 'mousedown', 'touchstart'].forEach(evtName => {
+            timeSlider.addEventListener(evtName, () => {
+                stopPlay();
+            }, { passive: true });
+        });
+
         timeSlider.addEventListener('input', (e) => {
+            stopPlay();
             setHourOffset(parseFloat(e.target.value));
         });
 
@@ -17509,6 +17545,7 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
             svg.addEventListener('click', () => {
                 if (gridHoveredTime !== null) {
                     const offset = (gridHoveredTime - Date.now()) / 3600000;
+                    if (typeof stopPlay === 'function') stopPlay();
                     if (typeof setHourOffset === 'function') {
                         setHourOffset(offset);
                         const slider = document.getElementById('timeSlider');
@@ -18768,6 +18805,7 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
             svg.addEventListener('click', () => {
                 if (parkHoveredTime !== null) {
                     const offset = (parkHoveredTime - Date.now()) / 3600000;
+                    if (typeof stopPlay === 'function') stopPlay();
                     if (typeof setHourOffset === 'function') {
                         setHourOffset(offset);
                         const slider = document.getElementById('timeSlider');
@@ -20414,7 +20452,10 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
         const pvLoginPasswordInput = document.getElementById('pvLoginPasswordInput');
         if (pvLoginPasswordInput) {
             pvLoginPasswordInput.addEventListener('keydown', (e) => {
-                if (e.key === 'Enter') submitPvLogin();
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    submitPvLogin();
+                }
             });
         }
         initPvHistoryChartInteraction();
