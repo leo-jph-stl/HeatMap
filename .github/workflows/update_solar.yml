@@ -120,14 +120,13 @@ jobs:
         # landen, weil der Artifact-Upload nicht zwischen Git-getrackt und nur-lokal unterscheidet.
         run: rm -f pv_calibration_history.json pv_forecast_log.json pv_own_forecast_log.json forecast_solar_log.json
 
-      - name: Compress grid data (gzip) - only the .gz is committed and published
+      - name: Pack grid data (one gzip block per time step, loaded lazily by the browser)
         run: |
-          for f in solar_data cloud_data; do
-            test -s $f.js
-            gzip -9 -n -c $f.js > $f.js.gz
-            rm -f $f.js
-            ls -l $f.js.gz
-          done
+          test -s solar_data.js
+          test -s cloud_data.js
+          node pack_grid_data.js solar cloud
+          rm -f solar_data.js cloud_data.js
+          ls -l solar_data.bin solar_index.json cloud_data.bin cloud_index.json
 
       - name: Publish latest grid data to the data-latest release (kept out of git history)
         # Phase 1: zusätzlich zum Commit. Das Release wird bei jedem Lauf überschrieben (--clobber),
@@ -140,7 +139,7 @@ jobs:
             --title "Latest grid data" \
             --notes "Automatically overwritten on every data update. Not part of git history." \
             --latest=false
-          gh release upload data-latest solar_data.js.gz cloud_data.js.gz --clobber
+          gh release upload data-latest solar_data.bin solar_index.json cloud_data.bin cloud_index.json --clobber
 
       - name: Commit and push if changed
         run: |
@@ -148,7 +147,7 @@ jobs:
           git config --global user.email 'github-actions[bot]@users.noreply.github.com'
           git config --global http.postBuffer 524288000
           rm -f forecast_solar_log.json pv_calibration_history.json pv_forecast_log.json pv_own_forecast_log.json
-          git add solar_data.js.gz cloud_data.js.gz solar_climatology_data.js
+          git add solar_data.bin solar_index.json cloud_data.bin cloud_index.json solar_climatology_data.js
           if git diff --staged --quiet; then
             echo 'No changes in solar data.'
           else

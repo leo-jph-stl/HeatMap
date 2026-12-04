@@ -3280,31 +3280,7 @@
     <script src="urban_data.js"></script>
     <script src="cities_data.js"></script>
 
-    <script>
-        // Die drei großen Gitterdaten (Temperatur, Einstrahlung, Wolken) liegen gzip-komprimiert vor
-        // (~1/3 der Größe -> schnellere Deploys). Sie werden hier entpackt und als normales Skript
-        // ausgeführt (definiert tempData/solarData/cloudData wie zuvor); die Haupt-App startet erst danach.
-        async function loadGzScript(name, bust) {
-            const res = await fetch(name + '.js.gz' + (bust ? '?_v=' + bust : ''), { cache: 'no-cache' });
-            if (!res.ok) throw new Error(name + ': HTTP ' + res.status);
-            const buf = await res.arrayBuffer();
-            const head = new Uint8Array(buf, 0, 2);
-            let text;
-            if (head[0] === 0x1f && head[1] === 0x8b) {
-                text = await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
-            } else {
-                text = new TextDecoder().decode(buf);
-            }
-            const s = document.createElement('script');
-            s.setAttribute('data-gz-source', name);
-            s.textContent = text;
-            document.head.appendChild(s);
-            s.remove();
-            return s;
-        }
-        window.gridDataReady = Promise.all(['temp_data', 'solar_data', 'cloud_data'].map(n => loadGzScript(n)
-            .catch(e => console.error('Datei konnte nicht geladen werden:', n, e))));
-    </script>
+    <script src="grid_loader.js"></script>
     <script type="text/plain" id="appMain">
         // GLOBALS
         let currentMode = 'temp'; 
@@ -4068,27 +4044,16 @@
             }
         }
 
-        if (typeof tempData !== 'undefined' && tempData.length > 0) {
-            sanitizeTimelineData(tempData);
-        }
-
         // Achtung: buildTempDataTexture(step, rangeMin, rangeMax) hat jetzt 3 Parameter - beim
         // Einsatz als Array.prototype.map()-Callback würden Index/Array sonst als rangeMin/rangeMax
         // durchgereicht werden. Deshalb überall in ein Arrow-Wrapping mit explizitem Argument packen.
-        let tempTextures = (typeof tempData !== 'undefined') ? tempData.map(step => buildTempDataTexture(step)) : [];
+        let tempTextures = (typeof gridLayers !== 'undefined' && gridLayers.temp) ? gridMakeTextureArray('temp', step => buildTempDataTexture(step)) : [];
         let windTextures = (typeof windData !== 'undefined') ? windData.map(buildWindDataTexture) : [];
-        let solarTextures = (typeof solarData !== 'undefined') ? solarData.map(step => buildTempDataTexture(step, minSolarRange, maxSolarRange)) : [];
+        let solarTextures = (typeof gridLayers !== 'undefined' && gridLayers.solar) ? gridMakeTextureArray('solar', step => buildTempDataTexture(step, minSolarRange, maxSolarRange)) : [];
         // Wolkendeckung (%) für die Nachtseite der Einstrahlungs-Karte, siehe nightCloudThreshold.
-        let cloudTextures = (typeof cloudData !== 'undefined') ? cloudData.map(step => buildTempDataTexture(step, minCloudRange, maxCloudRange)) : [];
+        let cloudTextures = (typeof gridLayers !== 'undefined' && gridLayers.cloud) ? gridMakeTextureArray('cloud', step => buildTempDataTexture(step, minCloudRange, maxCloudRange)) : [];
 
-        function ensureSolarTextures() {
-            if (solarTextures.length === 0 && typeof solarData !== 'undefined' && solarData.length > 0) {
-                solarTextures = solarData.map(step => buildTempDataTexture(step, minSolarRange, maxSolarRange));
-            }
-            if (cloudTextures.length === 0 && typeof cloudData !== 'undefined' && cloudData.length > 0) {
-                cloudTextures = cloudData.map(step => buildTempDataTexture(step, minCloudRange, maxCloudRange));
-            }
-        }
+        function ensureSolarTextures() { /* Texturen werden jetzt lazy pro Zeitschritt gebaut (grid_loader.js) */ }
         // Klimatologie-Layer (12 Monate + Jahresmittel) werden träge/on-demand gebaut und gecacht,
         // da sie im Normalfall gar nicht angeschaut werden (siehe getSolarClimatologyTexture).
         const solarClimTextureCache = new Map();
@@ -4102,22 +4067,49 @@
             return tex;
         }
 
-        function reloadDataTextures() {
-            if (typeof tempData !== 'undefined') {
-                sanitizeTimelineData(tempData);
-                tempTextures = tempData.map(step => buildTempDataTexture(step));
+        // Verwirft die Texturen einer Gitterebene; sie werden beim nächsten Zugriff neu gebaut.
+        function gridResetTextures(layer) {
+            if (layer === 'temp') {
+                if (tempTextures.disposeAll) tempTextures.disposeAll();
+                tempTextures = gridMakeTextureArray('temp', step => buildTempDataTexture(step));
+            } else if (layer === 'solar') {
+                if (solarTextures.disposeAll) solarTextures.disposeAll();
+                solarTextures = gridMakeTextureArray('solar', step => buildTempDataTexture(step, minSolarRange, maxSolarRange));
+            } else if (layer === 'cloud') {
+                if (cloudTextures.disposeAll) cloudTextures.disposeAll();
+                cloudTextures = gridMakeTextureArray('cloud', step => buildTempDataTexture(step, minCloudRange, maxCloudRange));
             }
+        }
+
+        function reloadDataTextures() {
+            gridResetTextures('temp');
             if (typeof windData !== 'undefined') {
                 windTextures = windData.map(buildWindDataTexture);
             }
-            if (typeof solarData !== 'undefined') {
-                solarTextures = solarData.map(step => buildTempDataTexture(step, minSolarRange, maxSolarRange));
-            }
-            if (typeof cloudData !== 'undefined') {
-                cloudTextures = cloudData.map(step => buildTempDataTexture(step, minCloudRange, maxCloudRange));
-            }
             solarClimTextureCache.clear();
         }
+
+        // Nach dem Nachladen/Vervollständigen von Gitterdaten: Anzeige und offenes Vorhersage-Popup auffrischen.
+        function refreshAfterGridUpdate() {
+            if (typeof updateActiveData === 'function') updateActiveData();
+            if (typeof forecastContainer !== 'undefined' && forecastContainer && forecastContainer.style.display !== 'none') {
+                const pName = document.getElementById('forecastPlaceName').innerText;
+                const pCountry = document.getElementById('forecastCountry').innerText.split(' · ')[0];
+                if (typeof clickedPopupPoint !== 'undefined' && clickedPopupPoint) {
+                    showLocationForecast(clickedPopupPoint.lat, clickedPopupPoint.lng, pName, pCountry);
+                }
+            }
+        }
+
+        // Alle Zeitschritte sind da: leere/fehlerhafte Schritte aus den Nachbarn rekonstruieren (wie früher
+        // beim Start), Texturen neu aufbauen lassen und die Anzeige auffrischen.
+        window.addEventListener('griddatacomplete', () => {
+            ['temp', 'solar', 'cloud'].forEach(l => {
+                if (gridLayers[l]) sanitizeTimelineData(gridLayers[l].steps);
+                gridResetTextures(l);
+            });
+            refreshAfterGridUpdate();
+        });
 
         // ULTRA-HIGH-DEFINITION TEMPERATUR-SHADER: C2 QUINTIC SMOOTHING & VEKTOR-GLÄTTUNG
         const dataGeometry = new THREE.SphereGeometry(surfaceRadius - 0.01, 128, 128);
@@ -8848,6 +8840,7 @@
         }
 
         function interpTempAtTime(tMs, lat, lng) {
+            if (typeof gridWantAll === 'function') gridWantAll();
             if (typeof tempData === 'undefined' || !tempData.length) return 15;
             if (tMs <= tempData[0].timeMs) return getTempAtStep(tempData[0], lat, lng);
             for (let i = 0; i < tempData.length - 1; i++) {
@@ -8903,6 +8896,7 @@
 
         // Interpoliert die GFS-Einstrahlungsprognose (W/m²) am PV-Standort für einen beliebigen Zeitpunkt
         function interpSolarAtTime(tMs, customLat = null, customLng = null) {
+            if (typeof gridWantAll === 'function') gridWantAll();
             if (typeof solarData === 'undefined' || !solarData.length) return null;
             const loc = (typeof getActivePvLocation === 'function') ? getActivePvLocation() : PV_SYSTEM_LOCATION;
             const lat = (typeof customLat === 'number') ? customLat : ((loc && typeof loc.lat === 'number') ? loc.lat : 50.008);
@@ -9099,6 +9093,7 @@
                     points.push({ t: step.timeMs, pv: Math.min(capKw, Math.max(0, poa * derate * medianRatio)) });
                 }
             } else if (typeof solarData !== 'undefined' && solarData.length > 0) {
+                if (typeof gridWantAll === 'function') gridWantAll();
                 sourceUsed = 'noaa_gfs';
                 const lastAvailable = solarData[solarData.length - 1].timeMs;
                 for (const step of solarData) {
@@ -15010,7 +15005,7 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
             return '☀️';
         }
 
-        function renderTempForecastBody(lat, lng, tz) {
+        function renderTempForecastBody(lat, lng, tz, isRetry) {
             const windRowEl = document.getElementById('forecastWindRow');
             const label1El = document.getElementById('forecastStatLabel1');
             const label2El = document.getElementById('forecastStatLabel2');
@@ -15025,6 +15020,15 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
             if (typeof tempData === 'undefined' || tempData.length === 0) return;
 
             const liveIdx = getLiveStepIndex();
+            // Der Wettertrend braucht die nächsten ~17 Zeitschritte; fehlende werden nachgeladen und das
+            // Popup danach neu gezeichnet (nur, wenn inzwischen kein anderes Popup geöffnet wurde).
+            if (!isRetry) window.__fcToken = {};
+            const fcToken = window.__fcToken;
+            if (typeof gridEnsureRange === 'function') {
+                gridEnsureRange('temp', liveIdx, liveIdx + 16, () => {
+                    if (window.__fcToken === fcToken) renderTempForecastBody(lat, lng, tz, true);
+                });
+            }
             const liveStep = tempData[liveIdx] || tempData[0];
             const liveTemp = getTempAtStep(liveStep, lat, lng);
             const liveInterp = getInterpolatedData(lat, lng);
@@ -15113,7 +15117,7 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
             return null;
         }
 
-        function renderSolarForecastBody(lat, lng, tz) {
+        function renderSolarForecastBody(lat, lng, tz, isRetry) {
             const windRowEl = document.getElementById('forecastWindRow');
             const label2El = document.getElementById('forecastStatLabel2');
             const unitEl = document.getElementById('forecastUnit');
@@ -15145,6 +15149,13 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
                 }
 
                 const liveIdx = getLiveSolarStepIndex();
+                if (!isRetry) window.__fcToken = {};
+                const fcToken = window.__fcToken;
+                if (typeof gridEnsureRange === 'function') {
+                    gridEnsureRange('solar', liveIdx, liveIdx + 16, () => {
+                        if (window.__fcToken === fcToken) renderSolarForecastBody(lat, lng, tz, true);
+                    });
+                }
                 const futureSteps = [];
                 let minS = Infinity, maxS = -Infinity;
                 const maxSteps = Math.min(solarData.length, liveIdx + 17);
@@ -16271,6 +16282,12 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
                 activeCloudBlend = cloudBlend;
             }
 
+            if (typeof gridNoteActive === 'function') {
+                gridNoteActive('temp', tempIdx0, tempIdx1);
+                gridNoteActive('solar', solarIdx0, solarIdx1);
+                gridNoteActive('cloud', cloudIdx0, cloudIdx1);
+            }
+
             // Dynamische, stufenlose Aktualisierung von Luftdruck (H/T Zentren & fließende Isobaren)
             if (typeof pressureData !== 'undefined' && pressureData.steps && pressureData.steps.length > 0) {
                 const maxPIdx = pressureData.steps.length - 1;
@@ -17071,19 +17088,10 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
         }
 
         function reloadWeatherData() {
-            loadGzScript('temp_data', Date.now()).then(() => {
+            gridReloadLayer('temp').then(() => {
                 console.log('Wetterdaten erfolgreich im laufenden Betrieb aktualisiert!');
-                if (typeof reloadDataTextures === 'function') {
-                    reloadDataTextures();
-                }
-                updateActiveData();
-                if (forecastContainer && forecastContainer.style.display !== 'none') {
-                    const pName = document.getElementById('forecastPlaceName').innerText;
-                    const pCountry = document.getElementById('forecastCountry').innerText.split(' · ')[0];
-                    if (clickedPopupPoint) {
-                        showLocationForecast(clickedPopupPoint.lat, clickedPopupPoint.lng, pName, pCountry);
-                    }
-                }
+                reloadDataTextures();
+                refreshAfterGridUpdate();
             }).catch(err => {
                 console.warn('Fehler beim Neuladen der Wetterdaten:', err);
             });

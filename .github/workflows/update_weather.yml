@@ -35,12 +35,12 @@ jobs:
           node fetch_gfs_0p25.js
           node fetch_pressure.js
 
-      - name: Compress grid data (gzip) - only the .gz is committed and published
+      - name: Pack grid data (one gzip block per time step, loaded lazily by the browser)
         run: |
           test -s temp_data.js
-          gzip -9 -n -c temp_data.js > temp_data.js.gz
+          node pack_grid_data.js temp
           rm -f temp_data.js
-          ls -l temp_data.js.gz
+          ls -l temp_data.bin temp_index.json
 
       - name: Publish latest grid data to the data-latest release (kept out of git history)
         # Phase 1: zusätzlich zum Commit. Das Release wird bei jedem Lauf überschrieben (--clobber),
@@ -53,13 +53,13 @@ jobs:
             --title "Latest grid data" \
             --notes "Automatically overwritten on every data update. Not part of git history." \
             --latest=false
-          gh release upload data-latest temp_data.js.gz --clobber
+          gh release upload data-latest temp_data.bin temp_index.json --clobber
 
       - name: Commit and push if changed
         run: |
           git config --global user.name 'github-actions[bot]'
           git config --global user.email 'github-actions[bot]@users.noreply.github.com'
-          git add temp_data.js.gz manifest.json pressure_data.js
+          git add temp_data.bin temp_index.json manifest.json pressure_data.js
           if git diff --staged --quiet; then
             echo 'No changes in weather data.'
           else
