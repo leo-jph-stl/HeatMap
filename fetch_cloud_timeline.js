@@ -29,6 +29,7 @@ const STRIDE = parseInt(argv.stride || '1', 10);
 // 36 statt 33 Schritte: -24h bis +81h, 9h Extra-Puffer für die Staleness zwischen zwei
 // 6-stündlichen Abrufen - siehe fetch_solar_timeline.js für die ausführliche Begründung.
 const NUM_STEPS = parseInt(argv.steps || '36', 10);
+const EXT_6H_STEPS = argv.steps ? 0 : 16; // +87h .. +177h im 6h-Takt bei 0.5° (Tage 4-7 + Puffer)
 const BACK_STEPS = parseInt(argv.back || '8', 10);
 
 const FULL_NX = 1440, FULL_NY = 721;
@@ -37,6 +38,10 @@ const LAT_IDX = `0:${STRIDE}:${FULL_NY - 1}`;
 const NX = Math.ceil(FULL_NX / STRIDE);
 const NY = Math.ceil(FULL_NY / STRIDE);
 const PTS_PER_STEP = NX * NY;
+const EXT_STRIDE = Math.max(2, STRIDE);
+const EXT_NX = Math.ceil(FULL_NX / EXT_STRIDE);
+const EXT_NY = Math.ceil(FULL_NY / EXT_STRIDE);
+const EXT_PTS_PER_STEP = EXT_NX * EXT_NY;
 
 function fetchText(url, retries = 5) {
     return new Promise((resolve, reject) => {
@@ -110,8 +115,24 @@ async function fetchTimeIndices() {
             timeMs: stepDate.getTime()
         });
     }
-    console.log(`Live-Index: ${bestIdx} von ${times.length}. Zeitfenster: ${steps[0].timestamp} bis ${steps[steps.length - 1].timestamp} (${steps.length} Schritte)`);
-    return steps;
+
+    const extSteps = [];
+    const last3hIdx = startIdx + NUM_STEPS - 1;
+    for (let k = 1; k <= EXT_6H_STEPS; k++) {
+        const targetIdx = last3hIdx + k * 2;
+        if (targetIdx >= times.length) break;
+        const stepDate = new Date(baseDate + times[targetIdx] * 3600000);
+        extSteps.push({
+            threddsIdx: targetIdx,
+            hour: 81 + k * 6,
+            timestamp: stepDate.toISOString(),
+            timeMs: stepDate.getTime()
+        });
+    }
+
+    const lastStep = extSteps.length ? extSteps[extSteps.length - 1] : steps[steps.length - 1];
+    console.log(`Live-Index: ${bestIdx} von ${times.length}. Zeitfenster: ${steps[0].timestamp} bis ${lastStep.timestamp} (${steps.length} fein + ${extSteps.length} grob)`);
+    return { steps, extSteps };
 }
 
 async function fetchTextWithRetry(url, retries = 2) {
@@ -125,9 +146,12 @@ async function fetchTextWithRetry(url, retries = 2) {
     }
 }
 
-async function fetchSingleStep(threddsIdx, stepNumber, totalSteps) {
+async function fetchSingleStep(threddsIdx, stepNumber, totalSteps, stride = STRIDE) {
     const t0 = Date.now();
-    const url = `${BASE_URL}.ascii?${VAR}[${threddsIdx}][${LAT_IDX}][${LON_IDX}]`;
+    const lonIdx = `0:${stride}:${FULL_NX - 1}`;
+    const latIdx = `0:${stride}:${FULL_NY - 1}`;
+    const ptsExpected = stride === STRIDE ? PTS_PER_STEP : EXT_PTS_PER_STEP;
+    const url = `${BASE_URL}.ascii?${VAR}[${threddsIdx}][${latIdx}][${lonIdx}]`;
     const text = await fetchTextWithRetry(url);
 
     const marker = `${VAR}.${VAR}`;
@@ -135,34 +159,36 @@ async function fetchSingleStep(threddsIdx, stepNumber, totalSteps) {
     if (parts.length < 2) throw new Error(`Parse-Fehler bei Schritt ${threddsIdx}`);
     const dataBlock = parts[1].split(`${VAR}.time`)[0];
 
-    const int16Array = new Int16Array(PTS_PER_STEP);
+    const int16Array = new Int16Array(ptsExpected);
     let count = 0;
     const lines = dataBlock.split('\n').filter(l => l.includes(','));
     for (const line of lines) {
         const parts2 = line.split(',').slice(1);
         for (const p of parts2) {
             const v = parseFloat(p.trim());
-            if (isNaN(v) || count >= PTS_PER_STEP) continue;
+            if (isNaN(v) || count >= ptsExpected) continue;
             const clamped = Math.max(0, Math.min(20, v)); // kg/m^2, 20 als großzügige Sicherheitsobergrenze
             int16Array[count++] = Math.round(clamped * 1000); // 0.001 kg/m^2 Genauigkeit
         }
     }
 
     const duration = ((Date.now() - t0) / 1000).toFixed(1);
-    console.log(`[${stepNumber}/${totalSteps}] Schritt ${threddsIdx} geladen in ${duration}s (${count.toLocaleString()} Messpunkte)`);
-    if (count !== PTS_PER_STEP) {
-        console.warn(`  WARNUNG: erwartet ${PTS_PER_STEP} Punkte, erhalten ${count}`);
+    console.log(`[${stepNumber}/${totalSteps}] Schritt ${threddsIdx} (${stride * 0.25}°) geladen in ${duration}s (${count.toLocaleString()} Messpunkte)`);
+    if (count !== ptsExpected) {
+        console.warn(`  WARNUNG: erwartet ${ptsExpected} Punkte, erhalten ${count}`);
     }
     return int16Array;
 }
 
 async function run() {
     try {
-        const steps = await fetchTimeIndices();
+        const { steps, extSteps } = await fetchTimeIndices();
         const totalPoints = steps.length * PTS_PER_STEP;
         const masterInt16 = new Int16Array(totalPoints);
+        const extMasterInt16 = new Int16Array(extSteps.length * EXT_PTS_PER_STEP);
+        const totalDownloads = steps.length + extSteps.length;
 
-        console.log(`Starte Download von ${steps.length} Zeitschritten (Grid ${NX}x${NY}, Stride ${STRIDE}), insgesamt ${totalPoints.toLocaleString()} Messpunkte...`);
+        console.log(`Starte Download von ${steps.length} feinen (${0.25 * STRIDE}°) + ${extSteps.length} erweiterten (${0.25 * EXT_STRIDE}°, Tage 4-7) Zeitschritten...`);
         const startTime = Date.now();
 
         const CONCURRENCY = 2;
@@ -170,7 +196,7 @@ async function run() {
             const batch = [];
             for (let j = 0; j < CONCURRENCY && (i + j) < steps.length; j++) {
                 const stepIdx = i + j;
-                const p = fetchSingleStep(steps[stepIdx].threddsIdx, stepIdx + 1, steps.length).then(arr => {
+                const p = fetchSingleStep(steps[stepIdx].threddsIdx, stepIdx + 1, totalDownloads, STRIDE).then(arr => {
                     masterInt16.set(arr, stepIdx * PTS_PER_STEP);
                 });
                 batch.push(p);
@@ -181,8 +207,23 @@ async function run() {
             }
         }
 
+        for (let i = 0; i < extSteps.length; i += CONCURRENCY) {
+            const batch = [];
+            for (let j = 0; j < CONCURRENCY && (i + j) < extSteps.length; j++) {
+                const extIdx = i + j;
+                const p = fetchSingleStep(extSteps[extIdx].threddsIdx, steps.length + extIdx + 1, totalDownloads, EXT_STRIDE).then(arr => {
+                    extMasterInt16.set(arr, extIdx * EXT_PTS_PER_STEP);
+                });
+                batch.push(p);
+            }
+            await Promise.all(batch);
+            if (i + CONCURRENCY < extSteps.length) {
+                await new Promise(r => setTimeout(r, 400));
+            }
+        }
+
         const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-        console.log(`Alle ${steps.length} Zeitschritte erfolgreich in ${elapsed}s heruntergeladen!`);
+        console.log(`Alle ${totalDownloads} Zeitschritte erfolgreich in ${elapsed}s heruntergeladen!`);
 
         const buffer = Buffer.from(masterInt16.buffer);
         const base64Str = buffer.toString('base64');
@@ -226,6 +267,21 @@ cloudB64 = null;
 
         fs.writeFileSync('cloud_data.js', fileContent);
         console.log('ERFOLG: cloud_data.js geschrieben!');
+
+        if (extSteps.length > 0) {
+            const extBuffer = Buffer.from(extMasterInt16.buffer);
+            const extBase64Str = extBuffer.toString('base64');
+            const extMetadata = {
+                nx: EXT_NX, ny: EXT_NY,
+                dx: 0.25 * EXT_STRIDE, dy: 0.25 * EXT_STRIDE,
+                la1: 90, lo1: 0,
+                scale: 0.001,
+                unit: 'kg/m^2',
+                steps: extSteps.map(s => ({ hour: s.hour, timestamp: s.timestamp, timeMs: s.timeMs }))
+            };
+            fs.writeFileSync('cloud_ext_data.js', `// GFS 0.5° Wolken Tage 4-7 (+87h..+177h)\nvar cloudExtMetadata = ${JSON.stringify(extMetadata)};\nvar cloudExtB64 = "${extBase64Str}";\n`);
+            console.log(`ERFOLG: cloud_ext_data.js geschrieben (${extSteps.length} Schritte à 6h, 0.5°)!`);
+        }
     } catch (e) {
         console.error('Fehler:', e);
         process.exitCode = 1;

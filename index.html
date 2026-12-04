@@ -3105,11 +3105,11 @@
         <div class="timeline-time-row">
             <div id="timeDisplayTitle">Live (Jetzt)</div>
         </div>
-        <input type="range" id="timeSlider" min="-24" max="72" step="1" value="0">
+        <input type="range" id="timeSlider" min="-24" max="168" step="1" value="0">
         <div class="time-labels">
             <span>-24h (Historie)</span>
             <span>Live</span>
-            <span id="timeLabelMax">+72h (Prognose)</span>
+            <span id="timeLabelMax">+168h (7 Tage)</span>
         </div>
         <div id="layer-toggles-visible">
             <!-- 🌍 ERD-KONTROLLEN (Wetter, Geographie, Overlays & Tools) -->
@@ -3270,7 +3270,6 @@
     </div>
     
     <script src="pressure_data.js"></script>
-    <script src="wind_data.js"></script>
     <script src="solar_climatology_data.js"></script>
     <script src="grid_forecast.js"></script>
     <script src="renewable_parks_data.js"></script>
@@ -3292,6 +3291,7 @@
         let activeTempIdx0 = 0, activeTempIdx1 = 0, activeTempBlend = 0;
         let activeSolarIdx0 = 0, activeSolarIdx1 = 0, activeSolarBlend = 0;
         let activeCloudIdx0 = 0, activeCloudIdx1 = 0, activeCloudBlend = 0;
+        let activeWindIdx0 = 0, activeWindIdx1 = 0, activeWindBlend = 0;
         let currentSolarFetchId = 0;
         let solarClimSelection = 'live'; // 'live' | 'JAN'..'DEC' | 'ANN'
         
@@ -3347,29 +3347,49 @@
             return v00*(1-dx)*(1-dy) + v10*dx*(1-dy) + v01*(1-dx)*dy + v11*dx*dy;
         }
 
+        function sampleWindUV(step, lat, lon0360) {
+            if (!step || !step.u || !step.v || !step.u.data || !step.v.data) return { u: 0, v: 0 };
+            const wh = step.u.header;
+            let y = (wh.la1 - lat) / wh.dy;
+            let x = lon0360 / wh.dx;
+
+            let y0 = Math.floor(y); let x0 = Math.floor(x);
+            let y1 = y0 + 1; let x1 = x0 + 1;
+
+            if (y0 < 0) y0 = 0; if (y0 >= wh.ny) y0 = wh.ny - 1;
+            if (y1 < 0) y1 = 0; if (y1 >= wh.ny) y1 = wh.ny - 1;
+            if (x0 < 0) x0 = 0; if (x0 >= wh.nx) x0 = wh.nx - 1;
+            if (x1 < 0) x1 = 0; if (x1 >= wh.nx) x1 = wh.nx - 1;
+
+            const dy = y - y0; const dx = x - x0;
+            const i00 = y0 * wh.nx + x0; const i10 = y0 * wh.nx + x1;
+            const i01 = y1 * wh.nx + x0; const i11 = y1 * wh.nx + x1;
+
+            const u = (step.u.data[i00]||0)*(1-dx)*(1-dy) + (step.u.data[i10]||0)*dx*(1-dy) + (step.u.data[i01]||0)*(1-dx)*dy + (step.u.data[i11]||0)*dx*dy;
+            const v = (step.v.data[i00]||0)*(1-dx)*(1-dy) + (step.v.data[i10]||0)*dx*(1-dy) + (step.v.data[i01]||0)*(1-dx)*dy + (step.v.data[i11]||0)*dx*dy;
+            return { u, v };
+        }
+
         function getInterpolatedData(lat, lng) {
             let u=0, v=0, t=15, solar=0;
             let lon0360 = lng < 0 ? lng + 360 : lng;
             
-            if (activeWind) {
-                const wh = activeWind.u.header;
-                let y = (wh.la1 - lat) / wh.dy;
-                let x = lon0360 / wh.dx;
-                
-                let y0 = Math.floor(y); let x0 = Math.floor(x);
-                let y1 = y0 + 1; let x1 = x0 + 1;
-
-                if (y0 < 0) y0 = 0; if (y0 >= wh.ny) y0 = wh.ny - 1;
-                if (y1 < 0) y1 = 0; if (y1 >= wh.ny) y1 = wh.ny - 1;
-                if (x0 < 0) x0 = 0; if (x0 >= wh.nx) x0 = wh.nx - 1;
-                if (x1 < 0) x1 = 0; if (x1 >= wh.nx) x1 = wh.nx - 1;
-
-                let dy = y - y0; let dx = x - x0;
-                const i00 = y0 * wh.nx + x0; const i10 = y0 * wh.nx + x1;
-                const i01 = y1 * wh.nx + x0; const i11 = y1 * wh.nx + x1;
-
-                u = (activeWind.u.data[i00]||0)*(1-dx)*(1-dy) + (activeWind.u.data[i10]||0)*dx*(1-dy) + (activeWind.u.data[i01]||0)*(1-dx)*dy + (activeWind.u.data[i11]||0)*dx*dy;
-                v = (activeWind.v.data[i00]||0)*(1-dx)*(1-dy) + (activeWind.v.data[i10]||0)*dx*(1-dy) + (activeWind.v.data[i01]||0)*(1-dx)*dy + (activeWind.v.data[i11]||0)*dx*dy;
+            if (typeof windData !== 'undefined' && windData.length > 0) {
+                const w0 = windData[activeWindIdx0] || activeWind;
+                const w1 = windData[activeWindIdx1] || activeWind;
+                const uv0 = sampleWindUV(w0, lat, lon0360);
+                if (w0 !== w1 && activeWindBlend > 0) {
+                    const uv1 = sampleWindUV(w1, lat, lon0360);
+                    u = uv0.u * (1 - activeWindBlend) + uv1.u * activeWindBlend;
+                    v = uv0.v * (1 - activeWindBlend) + uv1.v * activeWindBlend;
+                } else {
+                    u = uv0.u;
+                    v = uv0.v;
+                }
+            } else if (activeWind) {
+                const uv0 = sampleWindUV(activeWind, lat, lon0360);
+                u = uv0.u;
+                v = uv0.v;
             }
 
             if (typeof tempData !== 'undefined' && tempData.length > 0) {
@@ -4049,7 +4069,9 @@
         // Einsatz als Array.prototype.map()-Callback würden Index/Array sonst als rangeMin/rangeMax
         // durchgereicht werden. Deshalb überall in ein Arrow-Wrapping mit explizitem Argument packen.
         let tempTextures = (typeof gridLayers !== 'undefined' && gridLayers.temp) ? gridMakeTextureArray('temp', step => buildTempDataTexture(step)) : [];
-        let windTextures = (typeof windData !== 'undefined') ? windData.map(buildWindDataTexture) : [];
+        let windTextures = (typeof gridLayers !== 'undefined' && gridLayers.wind)
+            ? gridMakeTextureArray('wind', buildWindDataTexture)
+            : ((typeof windData !== 'undefined') ? windData.map(buildWindDataTexture) : []);
         let solarTextures = (typeof gridLayers !== 'undefined' && gridLayers.solar) ? gridMakeTextureArray('solar', step => buildTempDataTexture(step, minSolarRange, maxSolarRange)) : [];
         // Wolkendeckung (%) für die Nachtseite der Einstrahlungs-Karte, siehe nightCloudThreshold.
         let cloudTextures = (typeof gridLayers !== 'undefined' && gridLayers.cloud) ? gridMakeTextureArray('cloud', step => buildTempDataTexture(step, minCloudRange, maxCloudRange)) : [];
@@ -4079,12 +4101,19 @@
             } else if (layer === 'cloud') {
                 if (cloudTextures.disposeAll) cloudTextures.disposeAll();
                 cloudTextures = gridMakeTextureArray('cloud', step => buildTempDataTexture(step, minCloudRange, maxCloudRange));
+            } else if (layer === 'wind') {
+                if (windTextures && windTextures.disposeAll) windTextures.disposeAll();
+                windTextures = (typeof gridLayers !== 'undefined' && gridLayers.wind)
+                    ? gridMakeTextureArray('wind', buildWindDataTexture)
+                    : [];
             }
         }
 
         function reloadDataTextures() {
             gridResetTextures('temp');
-            if (typeof windData !== 'undefined') {
+            if (typeof gridLayers !== 'undefined' && gridLayers.wind) {
+                gridResetTextures('wind');
+            } else if (typeof windData !== 'undefined') {
                 windTextures = windData.map(buildWindDataTexture);
             }
             solarClimTextureCache.clear();
@@ -4109,6 +4138,7 @@
                 if (gridLayers[l]) sanitizeTimelineData(gridLayers[l].steps);
                 gridResetTextures(l);
             });
+            if (gridLayers.wind) gridResetTextures('wind');
             refreshAfterGridUpdate();
         });
 
@@ -8809,7 +8839,7 @@
 
             pvPendingRegionalFetches.add(cacheKey);
             try {
-                const url = `https://api.open-meteo.com/v1/dwd-icon?latitude=${lat.toFixed(3)}&longitude=${lng.toFixed(3)}&hourly=shortwave_radiation,direct_normal_irradiance,diffuse_radiation,temperature_2m&forecast_days=3&timezone=UTC`;
+                const url = `https://api.open-meteo.com/v1/dwd-icon?latitude=${lat.toFixed(3)}&longitude=${lng.toFixed(3)}&hourly=shortwave_radiation,direct_normal_irradiance,diffuse_radiation,temperature_2m&forecast_days=7&timezone=UTC`;
                 const res = await fetch(url);
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const data = await res.json();
@@ -9221,7 +9251,7 @@
             // rollierenden 14.3 kWh).
             const checkpoints = [];
             let dayStart = Math.floor(now / dayMs) * dayMs + dayMs; // nächste UTC-Mitternacht nach jetzt
-            for (let i = 0; i < 3 && dayStart < horizonEnd; i++, dayStart += dayMs) {
+            for (let i = 0; i < 7 && dayStart < horizonEnd; i++, dayStart += dayMs) {
                 const toT = Math.min(dayStart + dayMs, horizonEnd);
                 const rawKwh = integrateKwh(forecast, dayStart, toT);
                 checkpoints.push({
@@ -13101,7 +13131,7 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
                     ? { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }
                     : { hour: '2-digit', minute: '2-digit' });
                 const sameDay = new Date(viewStart).toDateString() === new Date(viewEnd).toDateString();
-                const baseRange = zoomed ? `· ${fmt(viewStart, !sameDay)} – ${fmt(viewEnd, !sameDay)}` : '· 3 Tage + Prognose';
+                const baseRange = zoomed ? `· ${fmt(viewStart, !sameDay)} – ${fmt(viewEnd, !sameDay)}` : '· 3 Tage Historie + 7 Tage Prognose';
                 if (showFox && showZun) {
                     rangeEl.innerHTML = `${baseRange} <span style="color:#ffdb00; margin-left:5px;">● Hochheim</span> <span style="color:#00e5ff; margin-left:3px;">● Weilbach</span>`;
                 } else {
@@ -15008,6 +15038,16 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
             return '☀️';
         }
 
+        function formatLocationDayKey(d, ianaTz, lng) {
+            if (ianaTz) {
+                try {
+                    return new Intl.DateTimeFormat('en-CA', { timeZone: ianaTz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+                } catch(e) {}
+            }
+            const shifted = new Date(d.getTime() + Math.round((lng || 0) / 15) * 3600000);
+            return shifted.toISOString().slice(0, 10);
+        }
+
         function renderTempForecastBody(lat, lng, tz, isRetry) {
             const windRowEl = document.getElementById('forecastWindRow');
             const label1El = document.getElementById('forecastStatLabel1');
@@ -15016,23 +15056,30 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
             const timelineTitleEl = document.getElementById('forecastTimelineTitle');
             if (windRowEl) windRowEl.style.display = '';
             if (label1El) label1El.innerText = 'Wind';
-            if (label2El) label2El.innerText = 'Min / Max';
+            if (label2El) label2El.innerText = 'Min / Max (7d)';
             if (unitEl) unitEl.innerText = 'C';
-            if (timelineTitleEl) timelineTitleEl.innerText = '24h / 48h Wettertrend (GFS Modell)';
+            if (timelineTitleEl) timelineTitleEl.innerText = '7-Tage Wettertrend (GFS Modell)';
 
             if (typeof tempData === 'undefined' || tempData.length === 0) return;
 
             const liveIdx = getLiveStepIndex();
-            // Der Wettertrend braucht die nächsten ~17 Zeitschritte; fehlende werden nachgeladen und das
+            const liveStep = tempData[liveIdx] || tempData[0];
+            const nowMs = Date.now();
+            const horizonEndMs = (liveStep.timeMs || nowMs) + 168 * 3600000;
+            let endIdx = liveIdx;
+            while (endIdx + 1 < tempData.length && (!tempData[endIdx + 1].timeMs || tempData[endIdx + 1].timeMs <= horizonEndMs)) {
+                endIdx++;
+            }
+
+            // Der 7-Tage-Wettertrend braucht Schritte bis +168h; fehlende werden nachgeladen und das
             // Popup danach neu gezeichnet (nur, wenn inzwischen kein anderes Popup geöffnet wurde).
             if (!isRetry) window.__fcToken = {};
             const fcToken = window.__fcToken;
             if (typeof gridEnsureRange === 'function') {
-                gridEnsureRange('temp', liveIdx, liveIdx + 16, () => {
+                gridEnsureRange('temp', liveIdx, endIdx, () => {
                     if (window.__fcToken === fcToken) renderTempForecastBody(lat, lng, tz, true);
                 }, { fine: true });
             }
-            const liveStep = tempData[liveIdx] || tempData[0];
             const liveTemp = getTempAtStep(liveStep, lat, lng);
             const liveInterp = getInterpolatedData(lat, lng);
             const windSpeedKmh = Math.round(Math.sqrt(liveInterp.u * liveInterp.u + liveInterp.v * liveInterp.v) * 3.6);
@@ -15051,18 +15098,18 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
             if (miniIconEl) miniIconEl.innerText = getWeatherIcon(liveTemp, windSpeedKmh);
             if (miniTempEl) miniTempEl.innerText = Math.round(liveTemp) + '°C';
 
-            // Min/Max und 48h Zeitstreifen
+            // Min/Max und 7-Tage-Zeitstreifen (3h bis +81h, 6h bis +168h)
             const futureSteps = [];
             let minT = Infinity;
             let maxT = -Infinity;
 
-            const maxSteps = Math.min(tempData.length, liveIdx + 17);
-            for (let i = liveIdx; i < maxSteps; i++) {
+            for (let i = liveIdx; i <= endIdx; i++) {
                 const step = tempData[i];
                 const t = getTempAtStep(step, lat, lng);
                 if (t < minT) minT = t;
                 if (t > maxT) maxT = t;
-                futureSteps.push({ step, t, hourOffset: (i - liveIdx) * 3 });
+                const hOff = step.timeMs ? Math.round((step.timeMs - nowMs) / 3600000) : (i - liveIdx) * 3;
+                futureSteps.push({ step, t, hourOffset: Math.max(0, Math.min(168, hOff)) });
             }
 
             if (minMaxEl) minMaxEl.innerText = `${Math.round(minT)}° / ${Math.round(maxT)}°`;
@@ -15070,14 +15117,21 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
             const timelineEl = document.getElementById('forecastTimeline');
             if (timelineEl) {
                 let timelineHtml = '';
+                let prevDayKey = null;
                 futureSteps.forEach((item, idx) => {
-                    const d = item.step.timestamp ? new Date(item.step.timestamp) : new Date(Date.now() + item.hourOffset * 3600000);
+                    const d = item.step.timestamp ? new Date(item.step.timestamp) : new Date(nowMs + item.hourOffset * 3600000);
+                    const dayKey = formatLocationDayKey(d, tz, lng);
                     let timeLabel = formatLocationHourCard(d, tz, lat, lng, idx === 0);
-                    if (idx > 0 && d.getHours() === 0) {
-                        timeLabel = d.toLocaleDateString('de-DE', { weekday: 'short' });
+                    if (idx > 0 && dayKey !== prevDayKey) {
+                        try {
+                            timeLabel = d.toLocaleDateString('de-DE', { weekday: 'short', timeZone: tz || undefined });
+                        } catch(e) {
+                            timeLabel = d.toLocaleDateString('de-DE', { weekday: 'short' });
+                        }
                     }
+                    prevDayKey = dayKey;
                     const icon = getWeatherIcon(item.t, 10);
-                    const activeClass = item.hourOffset === currentHourOffset ? 'active' : '';
+                    const activeClass = Math.abs(item.hourOffset - currentHourOffset) <= 1.5 ? 'active' : '';
 
                     timelineHtml += `
                         <div class="forecast-hour-card ${activeClass}" data-offset="${item.hourOffset}" title="${d.toLocaleString('de-DE')}: ${Math.round(item.t)}°C">
@@ -15135,9 +15189,9 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
             if (windRowEl) windRowEl.style.display = 'none'; // Wind ist hier nicht der Fokus
 
             if (solarClimSelection === 'live') {
-                if (label2El) label2El.innerText = 'Min / Max (48h)';
+                if (label2El) label2El.innerText = 'Min / Max (7 Tage)';
                 if (unitEl) unitEl.innerText = 'W/m²';
-                if (timelineTitleEl) timelineTitleEl.innerText = '24h / 48h Einstrahlungstrend (GFS Modell)';
+                if (timelineTitleEl) timelineTitleEl.innerText = '7-Tage Einstrahlungstrend (GFS Modell)';
 
                 const real = getInterpolatedData(lat, lng);
                 const curVal = Math.round(real.solar);
@@ -15152,33 +15206,49 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
                 }
 
                 const liveIdx = getLiveSolarStepIndex();
+                const nowMs = Date.now();
+                const horizonEndMs = ((solarData[liveIdx] && solarData[liveIdx].timeMs) || nowMs) + 168 * 3600000;
+                let endIdx = liveIdx;
+                while (endIdx + 1 < solarData.length && (!solarData[endIdx + 1].timeMs || solarData[endIdx + 1].timeMs <= horizonEndMs)) {
+                    endIdx++;
+                }
+
                 if (!isRetry) window.__fcToken = {};
                 const fcToken = window.__fcToken;
                 if (typeof gridEnsureRange === 'function') {
-                    gridEnsureRange('solar', liveIdx, liveIdx + 16, () => {
+                    gridEnsureRange('solar', liveIdx, endIdx, () => {
                         if (window.__fcToken === fcToken) renderSolarForecastBody(lat, lng, tz, true);
                     }, { fine: true });
                 }
                 const futureSteps = [];
                 let minS = Infinity, maxS = -Infinity;
-                const maxSteps = Math.min(solarData.length, liveIdx + 17);
-                for (let i = liveIdx; i < maxSteps; i++) {
+                for (let i = liveIdx; i <= endIdx; i++) {
                     const step = solarData[i];
                     const s = Math.max(0, getTempAtStep(step, lat, lng));
                     if (s < minS) minS = s;
                     if (s > maxS) maxS = s;
-                    futureSteps.push({ step, s, hourOffset: (i - liveIdx) * 3 });
+                    const hOff = step.timeMs ? Math.round((step.timeMs - nowMs) / 3600000) : (i - liveIdx) * 3;
+                    futureSteps.push({ step, s, hourOffset: Math.max(0, Math.min(168, hOff)) });
                 }
                 if (minMaxEl) minMaxEl.innerText = `${Math.round(minS)} / ${Math.round(maxS)} W/m²`;
 
                 if (timelineEl) {
                     let html = '';
+                    let prevDayKey = null;
                     futureSteps.forEach((item, idx) => {
-                        const d = item.step.timestamp ? new Date(item.step.timestamp) : new Date(Date.now() + item.hourOffset * 3600000);
+                        const d = item.step.timestamp ? new Date(item.step.timestamp) : new Date(nowMs + item.hourOffset * 3600000);
+                        const dayKey = formatLocationDayKey(d, tz, lng);
                         let timeLabel = formatLocationHourCard(d, tz, lat, lng, idx === 0);
-                        if (idx > 0 && d.getHours() === 0) timeLabel = d.toLocaleDateString('de-DE', { weekday: 'short' });
+                        if (idx > 0 && dayKey !== prevDayKey) {
+                            try {
+                                timeLabel = d.toLocaleDateString('de-DE', { weekday: 'short', timeZone: tz || undefined });
+                            } catch(e) {
+                                timeLabel = d.toLocaleDateString('de-DE', { weekday: 'short' });
+                            }
+                        }
+                        prevDayKey = dayKey;
                         const icon = getSolarIcon(item.s);
-                        const activeClass = item.hourOffset === currentHourOffset ? 'active' : '';
+                        const activeClass = Math.abs(item.hourOffset - currentHourOffset) <= 1.5 ? 'active' : '';
                         html += `
                             <div class="forecast-hour-card ${activeClass}" data-offset="${item.hourOffset}" title="${d.toLocaleString('de-DE')}: ${Math.round(item.s)} W/m²">
                                 <span class="forecast-hour-time">${timeLabel}</span>
@@ -15200,11 +15270,11 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
                     });
                 }
 
-                // Hochauflösende 1h-Einstrahlungsdaten von Open-Meteo nachladen
+                // Hochauflösende 1h-Einstrahlungsdaten (7 Tage) von Open-Meteo nachladen
                 const fetchLat = lat;
                 const fetchLng = lng;
                 const reqId = ++currentSolarFetchId;
-                const omUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lng.toFixed(4)}&hourly=shortwave_radiation&past_days=1&forecast_days=3&timeformat=unixtime`;
+                const omUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lng.toFixed(4)}&hourly=shortwave_radiation&past_days=1&forecast_days=7&timeformat=unixtime`;
 
                 fetch(omUrl)
                     .then(res => {
@@ -15250,16 +15320,16 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
                         if (valEl) valEl.innerText = shownVal;
                         if (miniIconEl) miniIconEl.innerText = getSolarIcon(shownVal);
                         if (miniTempEl) miniTempEl.innerText = shownVal + ' W/m²';
-                        if (timelineTitleEl) timelineTitleEl.innerText = '24h / 48h Einstrahlungstrend (Open-Meteo 1h)';
+                        if (timelineTitleEl) timelineTitleEl.innerText = '7-Tage Einstrahlungstrend (Open-Meteo 1h)';
 
                         // Floating-Popup bubble aktualisieren
                         if (popupEl && clickedPopupPoint && Math.abs(clickedPopupPoint.lat - fetchLat) < 0.1 && Math.abs(clickedPopupPoint.lng - fetchLng) < 0.1) {
                             updatePopupContent();
                         }
 
-                        // 2. Zeitleiste mit 1h-Auflösung rendern (nächste 48 Stunden)
+                        // 2. Zeitleiste mit 1h-Auflösung rendern (nächste 7 Tage / 168 Stunden)
                         const startIdx = liveIdx >= 0 ? liveIdx : 0;
-                        const maxSteps = Math.min(times.length, startIdx + 48);
+                        const maxSteps = Math.min(times.length, startIdx + 168);
                         let minS = Infinity, maxS = -Infinity;
                         let html = '';
 
@@ -16252,11 +16322,18 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
                 activeTempIdx1 = tempIdx1;
                 activeTempBlend = tempBlend;
             }
+            let windIdx0 = 0, windIdx1 = 0, windBlend = 0;
             if (typeof windData !== 'undefined' && windData.length > 0) {
-                const liveIdx = getLiveStepIndex();
-                const stepOffset = Math.round(currentHourOffset / 3);
-                const windIdx = Math.max(0, Math.min(windData.length - 1, liveIdx + stepOffset));
-                activeWind = windData[windIdx];
+                const maxI = windData.length - 1;
+                const rawWindIdx = getTimelineFractionalIndex(windData, currentHourOffset);
+                const clamped = Math.max(0, Math.min(maxI, rawWindIdx));
+                windIdx0 = Math.floor(clamped);
+                windIdx1 = Math.min(maxI, windIdx0 + 1);
+                windBlend = clamped - windIdx0;
+                activeWind = windData[Math.round(clamped)];
+                activeWindIdx0 = windIdx0;
+                activeWindIdx1 = windIdx1;
+                activeWindBlend = windBlend;
             }
             let solarIdx0 = 0, solarIdx1 = 0, solarBlend = 0;
             if (typeof solarData !== 'undefined' && solarData.length > 0) {
@@ -16289,14 +16366,13 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
                 gridNoteActive('temp', tempIdx0, tempIdx1);
                 gridNoteActive('solar', solarIdx0, solarIdx1);
                 gridNoteActive('cloud', cloudIdx0, cloudIdx1);
+                gridNoteActive('wind', windIdx0, windIdx1);
             }
 
             // Dynamische, stufenlose Aktualisierung von Luftdruck (H/T Zentren & fließende Isobaren)
             if (typeof pressureData !== 'undefined' && pressureData.steps && pressureData.steps.length > 0) {
                 const maxPIdx = pressureData.steps.length - 1;
-                const pStartHour = (pressureData.steps[0].hour !== undefined) ? pressureData.steps[0].hour : -24;
-                const pFrac = (currentHourOffset - pStartHour) / 3;
-                const clampedPFrac = Math.max(0, Math.min(maxPIdx, pFrac));
+                const clampedPFrac = getTimelineFractionalIndex(pressureData.steps, currentHourOffset);
                 const pIdx0 = Math.floor(clampedPFrac);
                 const pIdx1 = Math.min(maxPIdx, pIdx0 + 1);
                 const pAlpha = clampedPFrac - pIdx0;
@@ -16364,7 +16440,7 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
             if (currentMode === 'temp') {
                 texA = tempTextures[tempIdx0]; texB = tempTextures[tempIdx1]; blend = tempBlend;
             } else if (currentMode === 'wind') {
-                texA = texB = windTextures[targetIdx];
+                texA = windTextures[windIdx0]; texB = windTextures[windIdx1]; blend = windBlend;
             } else if (currentMode === 'solar') {
                 if (typeof ensureSolarTextures === 'function') ensureSolarTextures();
                 if (solarClimSelection !== 'live') {
@@ -16414,13 +16490,16 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
             const lastStep = tempData[tempData.length - 1];
             if (!lastStep || !lastStep.timeMs) return;
             const hoursAvailable = (lastStep.timeMs - Date.now()) / 3600000;
-            const newMax = Math.max(24, Math.min(72, Math.floor(hoursAvailable / 3) * 3));
+            const newMax = Math.max(24, Math.min(168, Math.floor(hoursAvailable / 3) * 3));
             const slider = document.getElementById('timeSlider');
             if (!slider || parseInt(slider.max, 10) === newMax) return;
 
             slider.max = newMax;
             const maxLabelEl = document.getElementById('timeLabelMax');
-            if (maxLabelEl) maxLabelEl.innerText = `+${newMax}h`;
+            if (maxLabelEl) {
+                const days = Math.floor(newMax / 24);
+                maxLabelEl.innerText = newMax >= 48 ? `+${newMax}h (${days}d)` : `+${newMax}h`;
+            }
             if (currentHourOffset > newMax) {
                 currentHourOffset = newMax;
                 slider.value = newMax;
@@ -17091,8 +17170,12 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
         }
 
         function reloadWeatherData() {
-            gridReloadLayer('temp').then(() => {
-                console.log('Wetterdaten erfolgreich im laufenden Betrieb aktualisiert!');
+            const reloads = [gridReloadLayer('temp')];
+            if (typeof gridLayers !== 'undefined' && gridLayers.wind && typeof gridReloadLayer === 'function') {
+                reloads.push(gridReloadLayer('wind').catch(() => null));
+            }
+            Promise.all(reloads).then(() => {
+                console.log('Wetterdaten & Wind erfolgreich im laufenden Betrieb aktualisiert!');
                 reloadDataTextures();
                 refreshAfterGridUpdate();
             }).catch(err => {
@@ -17340,10 +17423,10 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
             const svg = document.getElementById('gridForecastChart');
             if (!svg || !data) return;
 
-            // Zeitfenster: letzte 24h bis max. +40h
+            // Zeitfenster: letzte 24h bis max. +168h (soweit Daten vorhanden)
             const now = Date.now();
             const minT = now - 24 * 3600000;
-            const maxT = now + 40 * 3600000;
+            const maxT = now + 168 * 3600000;
 
             const solar = (data.solar || []).filter(p => p.t >= minT && p.t <= maxT);
             const windOn = (data.windOnshore || []).filter(p => p.t >= minT && p.t <= maxT);
@@ -17506,7 +17589,7 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
 
                 const now = Date.now();
                 const minT = now - 24 * 3600000;
-                const maxT = now + 40 * 3600000;
+                const maxT = now + 168 * 3600000;
                 const total = (data.totalRenewable || []).filter(p => p.t >= minT && p.t <= maxT);
                 if (!total.length) return;
 
@@ -18523,7 +18606,7 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
             let weatherData = cachedParkWeather[parkId];
             if (!weatherData || (Date.now() - weatherData.ts > 3600000)) {
                 try {
-                    const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${park.lat.toFixed(4)}&longitude=${park.lng.toFixed(4)}&hourly=shortwave_radiation_instant,temperature_2m,wind_speed_10m,wind_speed_100m,wind_direction_100m,cloud_cover&forecast_days=3`);
+                    const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${park.lat.toFixed(4)}&longitude=${park.lng.toFixed(4)}&hourly=shortwave_radiation_instant,temperature_2m,wind_speed_10m,wind_speed_100m,wind_direction_100m,cloud_cover&forecast_days=7`);
                     if (res.ok) {
                         const json = await res.json();
                         weatherData = { ts: Date.now(), hourly: json.hourly };
@@ -18541,7 +18624,7 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
                 const rad = [];
                 const wind = [];
                 const temp = [];
-                for (let h = -24; h <= 48; h++) {
+                for (let h = -24; h <= 168; h++) {
                     const t = new Date(nowMs + h * 3600000);
                     times.push(t.toISOString().slice(0, 16));
                     const hour = t.getHours();
@@ -18586,9 +18669,9 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
                 }
             }
 
-            // Peaks ermitteln
+            // Peaks ermitteln (nächste 7 Tage)
             const now = Date.now();
-            const futureWindow = (p) => p.t >= now - 6 * 3600000 && p.t <= now + 36 * 3600000;
+            const futureWindow = (p) => p.t >= now - 6 * 3600000 && p.t <= now + 168 * 3600000;
             const relevant = park._series.filter(futureWindow);
             let peakPoint = relevant[0] || park._series[0];
             relevant.forEach(p => {
@@ -18668,7 +18751,7 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
 
             const now = Date.now();
             const minT = now - 24 * 3600000;
-            const maxT = now + 40 * 3600000;
+            const maxT = now + 168 * 3600000;
             const series = park._series.filter(p => p.t >= minT && p.t <= maxT);
             if (!series.length) {
                 svg.innerHTML = '<text x="190" y="65" text-anchor="middle" fill="#666" font-size="11">Keine Prognosedaten verfügbar</text>';
@@ -18708,10 +18791,13 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
                 const d = new Date(t);
                 if (d.getHours() === 0) {
                     const x = xForT(t);
-                    svgHtml += `
-                        <line x1="${x}" y1="${padT}" x2="${x}" y2="${padT + chartH}" stroke="rgba(255,255,255,0.2)" stroke-width="1" stroke-dasharray="3 3"/>
-                        <text x="${x + 3}" y="${padT + chartH + 14}" fill="#aaa" font-size="8.5">${d.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit' })}</text>
-                    `;
+                    svgHtml += `<line x1="${x}" y1="${padT}" x2="${x}" y2="${padT + chartH}" stroke="rgba(255,255,255,0.2)" stroke-width="1" stroke-dasharray="3 3"/>`;
+                    if (x <= W - padR - 24) {
+                        const lbl = (tSpan > 4 * 86400000)
+                            ? d.toLocaleDateString('de-DE', { weekday: 'short' })
+                            : d.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit' });
+                        svgHtml += `<text x="${x + 3}" y="${padT + chartH + 14}" fill="#aaa" font-size="8.5">${lbl}</text>`;
+                    }
                 }
             }
 
@@ -18767,7 +18853,7 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
 
                 const now = Date.now();
                 const minT = now - 24 * 3600000;
-                const maxT = now + 40 * 3600000;
+                const maxT = now + 168 * 3600000;
                 const series = park._series.filter(p => p.t >= minT && p.t <= maxT);
                 if (!series.length) return;
 

@@ -5,7 +5,8 @@ const BASE_URL = 'https://thredds.ucar.edu/thredds/dodsC/grib/NCEP/GFS/Global_0p
 const NY = 181;
 const NX = 360;
 const PTS_PER_STEP = NY * NX; // 65,160
-const NUM_STEPS = 36; // -24h bis +81h (synchron mit Temperatur, Wolken und Solar)
+const FINE_3H_STEPS = 36; // -24h bis +81h (3h-Takt)
+const EXT_6H_STEPS = 16;  // +87h bis +177h (6h-Takt, 7 Tage + Puffer)
 
 function fetchText(u, retries = 3, delayMs = 1200) {
     return new Promise((resolve, reject) => {
@@ -345,15 +346,29 @@ async function run() {
             if (diff < minDiff) { minDiff = diff; bestIdx = i; }
         }
 
-        // 36 steps: -24h to +81h in 3h cadence (36 steps), exactly matching temp_data, cloud_data and solar_data
+        // 36 steps (-24h..+81h in 3h cadence) + 16 steps (+87h..+177h in 6h cadence) = 52 steps (7 days + buffer)
         const startIdx = Math.max(0, bestIdx - 8);
         const stepsMeta = [];
-        for (let i = 0; i < NUM_STEPS; i++) {
+        for (let i = 0; i < FINE_3H_STEPS; i++) {
             const tIdx = startIdx + i;
             if (tIdx >= times.length) break;
             const hourVal = times[tIdx];
             const stepDate = new Date(baseDate + hourVal * 3600000);
             const hourOffset = (i - 8) * 3;
+            stepsMeta.push({
+                threddsIdx: tIdx,
+                hour: hourOffset,
+                timestamp: stepDate.toISOString(),
+                timeMs: stepDate.getTime()
+            });
+        }
+        const last3hIdx = startIdx + FINE_3H_STEPS - 1;
+        for (let k = 1; k <= EXT_6H_STEPS; k++) {
+            const tIdx = last3hIdx + k * 2;
+            if (tIdx >= times.length) break;
+            const hourVal = times[tIdx];
+            const stepDate = new Date(baseDate + hourVal * 3600000);
+            const hourOffset = 81 + k * 6;
             stepsMeta.push({
                 threddsIdx: tIdx,
                 hour: hourOffset,

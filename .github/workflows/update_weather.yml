@@ -41,21 +41,23 @@ jobs:
         with:
           node-version: 24
 
-      - name: Fetch Latest GFS 0.25deg Data & Pressure
+      - name: Fetch Latest GFS 0.25deg Data, Pressure & 1.0deg Wind
         run: |
           node fetch_gfs_0p25.js
           node fetch_pressure.js
+          node fetch_wind_timeline.js
 
       - name: Pack grid data (one gzip block per time step, loaded lazily by the browser)
         run: |
           test -s temp_data.js
-          node pack_grid_data.js temp
-          rm -f temp_data.js
-          ls -l temp_*data.bin temp_*index.json
+          test -s wind_data.js
+          node pack_grid_data.js temp wind
+          rm -f temp_data.js temp_ext_data.js wind_data.js
+          ls -l temp_*data.bin temp_*index.json wind_*data.bin wind_*index.json
 
       - name: Publish latest grid data to the data-latest release (kept out of git history)
-        # Phase 1: zusätzlich zum Commit. Das Release wird bei jedem Lauf überschrieben (--clobber),
-        # zählt nicht zur Repo-Größe und dient später als Quelle für alle Deploy-Workflows.
+        # Phase 1/2: Das Release wird bei jedem Lauf überschrieben (--clobber),
+        # zählt nicht zur Repo-Größe und dient als Quelle für alle Deploy-Workflows.
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -64,7 +66,7 @@ jobs:
             --title "Latest grid data" \
             --notes "Automatically overwritten on every data update. Not part of git history." \
             --latest=false
-          gh release upload data-latest temp_data.bin temp_index.json temp_c_data.bin temp_c_index.json --clobber
+          gh release upload data-latest temp_data.bin temp_index.json temp_c_data.bin temp_c_index.json wind_data.bin wind_index.json --clobber
 
       - name: Commit and push if changed
         run: |

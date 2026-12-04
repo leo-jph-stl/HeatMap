@@ -136,7 +136,7 @@ jobs:
           test -s solar_data.js
           test -s cloud_data.js
           node pack_grid_data.js solar cloud
-          rm -f solar_data.js cloud_data.js
+          rm -f solar_data.js solar_ext_data.js cloud_data.js cloud_ext_data.js
           ls -l solar_*data.bin cloud_*data.bin
 
       - name: Publish latest grid data to the data-latest release (kept out of git history)
