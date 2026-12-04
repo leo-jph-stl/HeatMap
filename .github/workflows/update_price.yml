@@ -26,6 +26,17 @@ jobs:
         with:
           fetch-depth: 50
 
+      - name: Fetch latest grid data from the data-latest release
+        # Phase 2a: Gitterdaten (temp/solar/cloud) kommen künftig aus dem Release statt aus Git. Solange
+        # sie noch committet werden, ist das nur eine Auffrischung auf den neuesten Stand; fehlt das
+        # Release (noch), gelten die committeten Dateien. Muss VOR den eigenen Fetch-/Pack-Schritten stehen.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download data-latest --pattern '*_data.bin' --pattern '*_index.json' --clobber \
+            || echo "Release data-latest (noch) nicht vorhanden - nutze die committeten Dateien."
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:

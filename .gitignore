@@ -34,3 +34,11 @@ pv_calibration_history.json
 pv_forecast_log.json
 pv_own_forecast_log.json
 forecast_solar_log.json
+
+# Grid layers live in the data-latest release, not in git
+temp_data.bin
+temp_index.json
+solar_data.bin
+solar_index.json
+cloud_data.bin
+cloud_index.json
