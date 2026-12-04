@@ -51,7 +51,7 @@ jobs:
           test -s temp_data.js
           node pack_grid_data.js temp
           rm -f temp_data.js
-          ls -l temp_data.bin temp_index.json
+          ls -l temp_*data.bin temp_*index.json
 
       - name: Publish latest grid data to the data-latest release (kept out of git history)
         # Phase 1: zusätzlich zum Commit. Das Release wird bei jedem Lauf überschrieben (--clobber),
@@ -64,7 +64,7 @@ jobs:
             --title "Latest grid data" \
             --notes "Automatically overwritten on every data update. Not part of git history." \
             --latest=false
-          gh release upload data-latest temp_data.bin temp_index.json --clobber
+          gh release upload data-latest temp_data.bin temp_index.json temp_c_data.bin temp_c_index.json --clobber
 
       - name: Commit and push if changed
         run: |

@@ -4002,12 +4002,13 @@
         function sanitizeTimelineData(steps) {
             if (!steps || steps.length === 0) return;
             const isValid = steps.map(s => {
-                if (!s || !s.data || s.data.length === 0) return false;
+                const sd = s && (s._cdata || s._data || s.data);   // grobes Level reicht fuer die Pruefung
+                if (!sd || sd.length === 0) return false;
                 let nonZero = 0;
-                const len = s.data.length;
-                const checkStep = Math.floor(len / 40);
+                const len = sd.length;
+                const checkStep = Math.max(1, Math.floor(len / 40));
                 for (let i = 0; i < len; i += checkStep) {
-                    if (s.data[i] !== 0) { nonZero++; break; }
+                    if (sd[i] !== 0) { nonZero++; break; }
                 }
                 return nonZero > 0;
             });
@@ -5596,6 +5597,8 @@
         }
         controls.addEventListener('change', () => {
             if (currentMode === 'topo' || currentMode === 'satellite') updateTopoTiles();
+            // Naeher herangezoomt -> feines 0.25deg-Gitter nachladen (Standard ist das grobe 0.5deg-Gitter)
+            if (typeof gridNoteZoom === 'function') gridNoteZoom(camera.position.length());
         });
 
         function setTopoSubSelection(provider) {
@@ -15027,7 +15030,7 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
             if (typeof gridEnsureRange === 'function') {
                 gridEnsureRange('temp', liveIdx, liveIdx + 16, () => {
                     if (window.__fcToken === fcToken) renderTempForecastBody(lat, lng, tz, true);
-                });
+                }, { fine: true });
             }
             const liveStep = tempData[liveIdx] || tempData[0];
             const liveTemp = getTempAtStep(liveStep, lat, lng);
@@ -15154,7 +15157,7 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
                 if (typeof gridEnsureRange === 'function') {
                     gridEnsureRange('solar', liveIdx, liveIdx + 16, () => {
                         if (window.__fcToken === fcToken) renderSolarForecastBody(lat, lng, tz, true);
-                    });
+                    }, { fine: true });
                 }
                 const futureSteps = [];
                 let minS = Infinity, maxS = -Infinity;
@@ -20482,6 +20485,7 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
         }
         updateSliderBounds();
         updateActiveData();
+        if (typeof gridNoteZoom === 'function') gridNoteZoom(camera.position.length());
         switchLayer('temp');
         checkPvSession().then(() => {
             updatePvLoginUI();

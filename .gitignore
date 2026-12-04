@@ -42,3 +42,9 @@ solar_data.bin
 solar_index.json
 cloud_data.bin
 cloud_index.json
+temp_c_data.bin
+temp_c_index.json
+solar_c_data.bin
+solar_c_index.json
+cloud_c_data.bin
+cloud_c_index.json

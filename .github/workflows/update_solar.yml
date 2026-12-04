@@ -137,7 +137,7 @@ jobs:
           test -s cloud_data.js
           node pack_grid_data.js solar cloud
           rm -f solar_data.js cloud_data.js
-          ls -l solar_data.bin solar_index.json cloud_data.bin cloud_index.json
+          ls -l solar_*data.bin cloud_*data.bin
 
       - name: Publish latest grid data to the data-latest release (kept out of git history)
         # Phase 1: zusätzlich zum Commit. Das Release wird bei jedem Lauf überschrieben (--clobber),
@@ -150,7 +150,7 @@ jobs:
             --title "Latest grid data" \
             --notes "Automatically overwritten on every data update. Not part of git history." \
             --latest=false
-          gh release upload data-latest solar_data.bin solar_index.json cloud_data.bin cloud_index.json --clobber
+          gh release upload data-latest solar_data.bin solar_index.json cloud_data.bin cloud_index.json solar_c_data.bin solar_c_index.json cloud_c_data.bin cloud_c_index.json --clobber
 
       - name: Commit and push if changed
         run: |
