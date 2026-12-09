@@ -5392,8 +5392,8 @@
                             u_texelSize: { value: new THREE.Vector2(1.0 / 256.0, 1.0 / 256.0) }
                         },
                         polygonOffset: true,
-                        polygonOffsetFactor: -1.0 - (z * 0.25),
-                        polygonOffsetUnits: -4.0 - (z * 0.5),
+                        polygonOffsetFactor: -1.0 - (z * 2.0),
+                        polygonOffsetUnits: -4.0 - (z * 20.0),
                         side: THREE.DoubleSide,
                         transparent: false,
                         depthWrite: true
@@ -5436,8 +5436,8 @@
                             u_tile: { value: tex }
                         },
                         polygonOffset: true,
-                        polygonOffsetFactor: -1.0 - (z * 0.25),
-                        polygonOffsetUnits: -4.0 - (z * 0.5),
+                        polygonOffsetFactor: -1.0 - (z * 2.0),
+                        polygonOffsetUnits: -4.0 - (z * 20.0),
                         side: THREE.DoubleSide,
                         transparent: false,
                         depthWrite: true
@@ -5446,8 +5446,8 @@
                     mat = new THREE.MeshBasicMaterial({
                         map: tex,
                         polygonOffset: true,
-                        polygonOffsetFactor: -1.0 - (z * 0.25),
-                        polygonOffsetUnits: -4.0 - (z * 0.5),
+                        polygonOffsetFactor: -1.0 - (z * 2.0),
+                        polygonOffsetUnits: -4.0 - (z * 20.0),
                         side: THREE.DoubleSide,
                         transparent: false,
                         depthWrite: true
@@ -5456,12 +5456,16 @@
 
                 const mesh = new THREE.Mesh(geom, mat);
                 mesh.renderOrder = z; // Höhere Zoomstufen liegen sauber über Elternkacheln
+                // Jede Zoomstufe liegt minimal höher (0.0002 je Stufe) als ihre Elternstufe: zusammen mit dem
+                // Tiefenversatz verhindert das Z-Fighting (Flackern) zwischen Eltern- und Kindkacheln.
+                mesh.scale.setScalar(1 + (z - 3) * 0.0002 / surfaceRadius);
                 topoTileGroup.add(mesh);
                 loadedTopoTiles.set(key, { z, x, y, mesh, provider, minElev: tileMinElev, maxElev: tileMaxElev, lastUsed: performance.now() });
 
                 if (activeTopoKeys.has(key)) {
                     refreshVisibleElevationRange();
                 }
+                updateTopoTileVisibility();
 
                 if (clickedPopupPoint && currentMode === 'topo' && (clickedPopupTileElevation === null || lastClickedElevation === null)) {
                     const localElev = getElevationFromLoadedTiles(clickedPopupPoint.lat, clickedPopupPoint.lng);
@@ -5479,6 +5483,32 @@
             };
 
             img.src = url;
+        }
+
+        // Eine Kachel ist "abgedeckt", wenn an ihrer Stelle selbst oder (rekursiv, max. 3 Stufen tiefer) ueber alle
+        // vier Kinder bereits geladene Kacheln liegen. Dann wird die Elternkachel nicht mehr gezeichnet - das
+        // vermeidet Z-Fighting (Flackern) zwischen Eltern und Kindern; Luecken entstehen dabei nie.
+        function isTopoCellCovered(provider, z, x, y, depth) {
+            if (loadedTopoTiles.has(`${provider}_${z}_${x}_${y}`)) return true;
+            if (depth <= 0) return false;
+            for (let dy = 0; dy < 2; dy++) {
+                for (let dx = 0; dx < 2; dx++) {
+                    if (!isTopoCellCovered(provider, z + 1, x * 2 + dx, y * 2 + dy, depth - 1)) return false;
+                }
+            }
+            return true;
+        }
+
+        function updateTopoTileVisibility() {
+            for (const t of loadedTopoTiles.values()) {
+                let covered = true;
+                for (let dy = 0; dy < 2 && covered; dy++) {
+                    for (let dx = 0; dx < 2 && covered; dx++) {
+                        covered = isTopoCellCovered(t.provider, t.z + 1, t.x * 2 + dx, t.y * 2 + dy, 3);
+                    }
+                }
+                if (t.mesh.visible === covered) t.mesh.visible = !covered;
+            }
         }
 
         let lastTopoTileUpdate = 0;
@@ -5500,6 +5530,7 @@
             else if (h < 0.22) z = 16;
             else if (h < 0.40) z = 15;
             else if (h < 0.78) z = 14;
+            else if (h < 1.10) z = 13;
             else if (h < 1.55) z = 12;
             else if (h < 3.00) z = 11;
             else if (h < 6.00) z = 10;
@@ -5596,6 +5627,9 @@
                     activeTopoHttpCount = Math.max(0, activeTopoHttpCount - 1);
                 }
             }
+            // Abgebrochene Downloads geben ihre Slots frei: Warteschlange sofort weiterlaufen lassen, sonst bleiben
+            // wartende Kacheln liegen, bis die Kamera sich das naechste Mal bewegt (graue/verwaschene Luecken).
+            processTopoTileQueue();
 
             // PYRAMIDEN-LOD: Elternkacheln bleiben als lückenloser Hintergrund sichtbar!
             // Nur nicht mehr sichtbare Kacheln bereinigen, wenn der Speicher / Cache (220 Kacheln) voll ist
@@ -5623,6 +5657,7 @@
                 if (t) t.lastUsed = now;
             }
 
+            updateTopoTileVisibility();
             refreshVisibleElevationRange();
         }
         controls.addEventListener('change', () => {
