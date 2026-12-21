@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_try1.outputs.page_url }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -187,5 +187,17 @@ jobs:
           path: .
 
       - name: Deploy to GitHub Pages
+        id: deployment_try1
+        # GitHub Pages bricht gelegentlich selbst ab ("Deployment failed, try again later"). Ein Fehlschlag hier
+        # ist nicht endgueltig: unten folgt nach kurzer Pause genau ein zweiter Versuch.
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      - name: Wait before deploy retry
+        if: steps.deployment_try1.outcome == 'failure'
+        run: sleep 45
+
+      - name: Deploy to GitHub Pages (retry)
         id: deployment
+        if: steps.deployment_try1.outcome == 'failure'
         uses: actions/deploy-pages@v4
