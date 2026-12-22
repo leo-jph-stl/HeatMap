@@ -15954,19 +15954,6 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
             if (now - lastSelectionTime < 350) return; // Debounce verhindert doppeltes Triggern (pointerup + click / touchend)
             lastSelectionTime = now;
 
-            // Klicks auf Suchleiste, Prognose-Card, PV-Card, Overlays oder Bottom-Dock ignorieren
-            if (target && typeof target.closest === 'function') {
-                if (target.closest('#search-container') || 
-                    target.closest('#forecast-container') || 
-                    target.closest('#pv-container') || 
-                    target.closest('#pv-login-overlay') || 
-                    target.closest('#pv-history-container') || 
-                    target.closest('#popup') || 
-                    target.closest('#timeline-container')) {
-                    return;
-                }
-            }
-            
             // Bei Klick außerhalb der Suche Dropdown schließen
             if (!target || typeof target.closest !== 'function' || !target.closest('#search-container')) {
                 if (typeof searchSuggestions !== 'undefined' && searchSuggestions) {
@@ -15974,6 +15961,13 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
                 }
             }
 
+            // Nur Klicks auf die Karte selbst werten. Alles andere (Fenster, Karten, Dock, Dialoge, auch neu
+            // hinzukommende) darf nicht "durchklicken" - sonst setzt z.B. jeder Klick im Flächenrechner einen Punkt.
+            if (target && typeof target.closest === 'function' &&
+                !target.closest('#canvas-container, #screenWindCanvas, #cityLabelsCanvas')) {
+                return;
+            }
+            
             mouse.x = (clientX / window.innerWidth) * 2 - 1;
             mouse.y = -(clientY / window.innerHeight) * 2 + 1;
             
@@ -20144,6 +20138,18 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
         }
 
         let areaElevationDebounce = null;
+
+        // Alles löschen: Punkte, Form-Mittelpunkte, Messwerte und die Darstellung auf dem Globus.
+        function clearAreaMeasure() {
+            clearTimeout(areaElevationDebounce);
+            Object.assign(areaMeasureState, {
+                points: [], circleCenter: null, rectCenter: null, centroid: null,
+                areaM2: 0, perimeterM: 0, elevMin: null, elevMax: null, elevAvg: null,
+                slopeFactor: 1.0, terrainAreaM2: 0
+            });
+            recomputeArea();                               // räumt Darstellung, Ergebnisbox und Punkteliste auf
+            setAreaDrawing(areaMeasureState.isDrawing);    // passenden Hinweistext wiederherstellen
+        }
         function recomputeArea() {
             const pts = areaMeasureState.points;
             const ptsCountEl = document.getElementById('areaPointsCount');
@@ -20182,6 +20188,10 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
 
             const resBox = document.getElementById('areaResultsBox');
             if (resBox) resBox.style.display = 'block';
+            const doneMsg = document.getElementById('areaStatusMsg');
+            if (doneMsg && areaMeasureState.isDrawing && areaMeasureState.shapeMode === 'polygon') {
+                doneMsg.innerText = `📍 ${pts.length} Punkte gesetzt. Weitere Klicks auf den Globus ergänzen die Fläche.`;
+            }
 
             clearTimeout(areaElevationDebounce);
             areaElevationDebounce = setTimeout(sampleAreaElevationAndRelief, 350);
