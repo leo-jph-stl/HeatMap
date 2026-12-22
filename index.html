@@ -1260,6 +1260,13 @@
             border-color: #fff;
             box-shadow: 0 0 8px rgba(255, 255, 255, 0.35);
         }
+        /* Stopps per Ziehen am farbigen Punkt umsortieren (Maus und Touch) */
+        .route-wp-icon.route-wp-grip { cursor: grab; touch-action: none; user-select: none; padding: 6px 2px; white-space: nowrap; }
+        .route-wp-icon.route-wp-grip::before { content: '⋮⋮'; color: #777; font-size: 9px; margin-right: 2px; letter-spacing: -1px; }
+        .route-wp-row.dragging { opacity: 0.45; }
+        .route-wp-row.drop-before { box-shadow: 0 -3px 0 #00e5ff; }
+        .route-wp-row.drop-after { box-shadow: 0 3px 0 #00e5ff; }
+
         .route-wp-row {
             position: relative;
             margin-bottom: 5px;
@@ -19040,7 +19047,7 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
                 html += `
                     <div class="route-wp-row" id="wpRow_${wp.id}">
                         <div class="route-wp-header">
-                            <span class="route-wp-icon" title="${label}">${icon}</span>
+                            <span class="route-wp-icon route-wp-grip" title="${label} – zum Umsortieren ziehen" onpointerdown="startRouteWaypointDrag(event, '${wp.id}')">${icon}</span>
                             <div class="route-input-box" style="flex: 1;">
                                 <input type="text" id="routeInput_${wp.id}" class="route-wp-input" placeholder="${placeholder}" value="${wp.name || ''}" autocomplete="off" spellcheck="false">
                                 <button type="button" class="route-pin-btn ${isPickingThis ? 'picking' : ''}" id="pickBtn_${wp.id}" title="${isEnd ? 'Zielort' : (isStart ? 'Startpunkt' : 'Zwischenstopp')} auf Globus per Klick wählen" onclick="toggleRoutePicking('${wp.id}')">
@@ -19164,24 +19171,58 @@ Stufe 4 · Universelle Kalibrierung & Skalierung:
             }
         }
 
-        function moveRouteWaypoint(wpId, delta) {
+        // Stopp an eine neue Position setzen. Auch Start und Ziel sind tauschbar: die Rolle folgt der Position.
+        function placeRouteWaypoint(wpId, targetIdx) {
             closeAllRouteSuggestions();
             const wps = routePlannerState.waypoints;
             const idx = wps.findIndex(w => w.id === wpId);
-            if (idx === -1) return;
-            const targetIdx = idx + delta;
-            // Nur zwischen Index 1 und wps.length - 2 verschieben (nicht Start oder Ziel überschreiben)
-            if (targetIdx < 1 || targetIdx >= wps.length - 1) return;
+            if (idx === -1 || targetIdx === idx || targetIdx < 0 || targetIdx >= wps.length) return;
 
-            const temp = wps[idx];
-            wps[idx] = wps[targetIdx];
-            wps[targetIdx] = temp;
+            wps.splice(targetIdx, 0, wps.splice(idx, 1)[0]);
+            wps.forEach((w, i) => { w.type = i === 0 ? 'start' : (i === wps.length - 1 ? 'end' : 'via'); });
 
             renderRouteWaypointsList();
-            const validCount = wps.filter(w => w.lat !== null && w.lng !== null).length;
-            if (validCount >= 2) {
+            if (wps.filter(w => w.lat !== null && w.lng !== null).length >= 2) {
                 calculateCurrentRoute();
             }
+        }
+
+        function moveRouteWaypoint(wpId, delta) {
+            const idx = routePlannerState.waypoints.findIndex(w => w.id === wpId);
+            placeRouteWaypoint(wpId, idx + delta);
+        }
+
+        // Drag & Drop über Pointer-Events (natives HTML5-Drag funktioniert auf Touch-Geräten nicht zuverlässig)
+        function startRouteWaypointDrag(e, wpId) {
+            if (e.button > 0) return;
+            e.preventDefault();
+            const grip = e.currentTarget;
+            const rows = [...document.querySelectorAll('#routeWaypointsList .route-wp-row')];
+            const from = rows.findIndex(r => r.id === 'wpRow_' + wpId);
+            if (from === -1) return;
+            let to = from;
+
+            const clearMarks = () => rows.forEach(r => r.classList.remove('drop-before', 'drop-after'));
+            const onMove = (ev) => {
+                to = rows.findIndex(r => ev.clientY < r.getBoundingClientRect().bottom);
+                if (to === -1) to = rows.length - 1;
+                clearMarks();
+                if (to !== from) rows[to].classList.add(to < from ? 'drop-before' : 'drop-after');
+            };
+            const finish = (ev) => {
+                grip.removeEventListener('pointermove', onMove);
+                grip.removeEventListener('pointerup', finish);
+                grip.removeEventListener('pointercancel', finish);
+                clearMarks();
+                rows[from].classList.remove('dragging');
+                if (ev.type === 'pointerup') placeRouteWaypoint(wpId, to);
+            };
+
+            rows[from].classList.add('dragging');
+            try { grip.setPointerCapture(e.pointerId); } catch (err) {}
+            grip.addEventListener('pointermove', onMove);
+            grip.addEventListener('pointerup', finish);
+            grip.addEventListener('pointercancel', finish);
         }
 
         function reverseRouteWaypoints() {
