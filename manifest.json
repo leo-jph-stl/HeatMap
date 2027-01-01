@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2027-01-01T12:22:24.698Z",
-  "timestamp": 1798806144698,
+  "generatedAt": "2027-01-01T22:01:21.999Z",
+  "timestamp": 1798840881999,
   "stepsCount": 52,
   "fineStepsCount": 36,
   "horizonHours": 177,
   "model": "NOAA GFS 0.25deg + 0.5deg (7d)",
-  "latestRun": "2027-01-01T12:00:00.000Z"
+  "latestRun": "2027-01-01T21:00:00.000Z"
 }
